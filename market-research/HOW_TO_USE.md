@@ -1,0 +1,154 @@
+# How to Use — Etsy Market Research Tool
+
+Operational guide for local setup, OAuth, fetching reviews, and GitHub Actions scheduling.
+
+## Prerequisites
+
+- Python 3.10 or newer
+- An approved Etsy Personal App ([Etsy Developer Portal](https://www.etsy.com/developers/your-apps))
+- Git and access to this GitHub repo
+
+## First-time local setup
+
+From the repo root:
+
+```bash
+cd /path/to/PhoneCharger
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r market-research/requirements.txt
+```
+
+In Cursor or VS Code, select the Python interpreter at `.venv/bin/python`.
+
+## Etsy credentials
+
+In the [Etsy Developer Portal](https://www.etsy.com/developers/your-apps), open your app and note:
+
+| Value | Used for |
+|-------|----------|
+| **Keystring** | `ETSY_CLIENT_ID` and the first part of `ETSY_API_KEY` |
+| **Shared secret** | Second part of `ETSY_API_KEY` |
+
+Format for `ETSY_API_KEY`:
+
+```
+{keystring}:{shared_secret}
+```
+
+Example:
+
+```
+ETSY_API_KEY=1aa2bb33c44d55eeeeee6fff:a1b2c3d4e5
+ETSY_CLIENT_ID=1aa2bb33c44d55eeeeee6fff
+```
+
+## One-time OAuth setup
+
+Review endpoints require an OAuth access token. You authorize once locally; the refresh token is reused by CI.
+
+### 1. Register a redirect URI
+
+In your Etsy app settings, add:
+
+```
+http://localhost:8080/callback
+```
+
+### 2. Create a local `.env` file
+
+In the repo root (gitignored):
+
+```bash
+cp market-research/.env.example .env
+```
+
+Edit `.env` with your keystring, shared secret, and client ID.
+
+### 3. Run the OAuth script
+
+```bash
+source .venv/bin/activate
+python market-research/scripts/oauth_setup.py
+```
+
+This opens a browser for Etsy authorization. After you approve, the script writes `ETSY_REFRESH_TOKEN` to `.env`.
+
+### 4. Add secrets to GitHub
+
+In the repo: **Settings → Secrets and variables → Actions → New repository secret**
+
+| Secret | Value |
+|--------|-------|
+| `ETSY_API_KEY` | `keystring:shared_secret` |
+| `ETSY_CLIENT_ID` | keystring only |
+| `ETSY_REFRESH_TOKEN` | from `.env` after OAuth setup |
+
+## Configure target shops
+
+Edit [config/shops.yaml](config/shops.yaml):
+
+```yaml
+shops:
+  - name: CompetitorShop1
+  - name: CompetitorShop2
+```
+
+Use the shop name as it appears in the Etsy URL (e.g. `https://www.etsy.com/shop/ShopName` → `ShopName`).
+
+## Run locally
+
+```bash
+source .venv/bin/activate
+python market-research/main.py --config market-research/config/shops.yaml
+```
+
+Or pass shop names directly:
+
+```bash
+python market-research/main.py --shop-name CompetitorShop1 --shop-name CompetitorShop2
+```
+
+Output is written to `market-research/output/reviews.csv`.
+
+## GitHub Actions
+
+### Manual test (workflow_dispatch)
+
+1. Ensure GitHub Secrets are configured (see above).
+2. Go to **Actions → Fetch Etsy Reviews → Run workflow**.
+3. When the job completes, download the **reviews** artifact for the CSV.
+
+### Daily schedule
+
+The workflow runs automatically at **12:00 UTC** daily once enabled on the default branch. Scheduled runs can be delayed during high GitHub load.
+
+## Security
+
+- Never commit `.env` or paste real keys into source files.
+- Secrets are read from environment variables only.
+- The script does not log headers, tokens, or full API request objects.
+- CSV output contains review data only — no credentials.
+- If a secret is ever committed: rotate it in the Etsy Developer Portal immediately and update GitHub Secrets.
+
+## Troubleshooting
+
+| Error | Likely cause | Fix |
+|-------|--------------|-----|
+| **401 Unauthorized** | Invalid or expired access token | Re-run OAuth setup; check `ETSY_REFRESH_TOKEN` |
+| **403 Forbidden** | Missing OAuth scope or endpoint restriction | Re-run OAuth; shop-level reviews may be restricted — tool falls back to per-listing fetch |
+| **404 Not Found** | Wrong shop name or listing ID | Verify shop name in `shops.yaml` |
+| **429 Too Many Requests** | Rate limit hit | Script retries automatically; reduce shop count or wait |
+| **Refresh token expired** | Token older than ~90 days | Re-run `oauth_setup.py` and update GitHub Secrets |
+
+### Rate limits
+
+Etsy uses a sliding 24-hour window. Response headers include:
+
+- `x-remaining-today` — calls left in the current window
+- `x-remaining-this-second` — calls left this second
+- `retry-after` — seconds to wait after a 429
+
+### Which review endpoint is used?
+
+The tool tries shop-level reviews first (`GET /shops/{shop_id}/reviews`). If that returns 403 or empty results, it falls back to fetching active listings and reviews per listing.
