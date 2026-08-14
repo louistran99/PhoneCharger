@@ -20,7 +20,7 @@ from pathlib import Path
 import requests
 from dotenv import dotenv_values, set_key
 
-REDIRECT_URI = "http://127.0.0.1:8080/callback"
+REDIRECT_URI = "http://localhost:8080/callback"
 AUTH_URL = "https://www.etsy.com/oauth/connect"
 TOKEN_URL = "https://api.etsy.com/v3/public/oauth/token"
 SCOPES = "shops_r listings_r"
@@ -113,7 +113,7 @@ def main() -> None:
         def log_message(self, format: str, *args: object) -> None:
             pass
 
-    server = HTTPServer(("127.0.0.1", 8080), CallbackHandler)
+    server = HTTPServer(("localhost", 8080), CallbackHandler)
     thread = threading.Thread(target=server.handle_request)
     thread.start()
 

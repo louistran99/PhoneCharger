@@ -52,7 +52,7 @@ Review endpoints require an OAuth access token. You authorize once locally; the 
 In your Etsy app settings, add:
 
 ```
-http://127.0.0.1:8080/callback
+http://localhost:8080/callback
 ```
 
 ### 2. Create a local `.env` file
