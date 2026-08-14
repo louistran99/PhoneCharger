@@ -1,0 +1,93 @@
+"""Fetch reviews for competitor Etsy shops."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from src.etsy_client import EtsyClient, EtsyClientError
+
+logger = logging.getLogger(__name__)
+
+
+def _normalize_review(
+    review: dict[str, Any],
+    *,
+    shop_name: str,
+    shop_id: int,
+    listing_id: int | None = None,
+) -> dict[str, Any]:
+    return {
+        "shop_name": shop_name,
+        "shop_id": shop_id,
+        "listing_id": listing_id or review.get("listing_id"),
+        "rating": review.get("rating"),
+        "review_text": review.get("review") or review.get("review_text") or "",
+        "created_timestamp": review.get("created_timestamp"),
+        "reviewer": review.get("buyer_user_id") or review.get("user_id"),
+    }
+
+
+def fetch_reviews_for_shop(client: EtsyClient, shop_name: str) -> list[dict[str, Any]]:
+    shop = client.find_shop_by_name(shop_name)
+    shop_id = shop["shop_id"]
+    logger.info("Resolved shop %s -> shop_id %s", shop_name, shop_id)
+
+    reviews = _try_shop_reviews(client, shop_name, shop_id)
+    if reviews is not None:
+        return reviews
+
+    logger.info(
+        "Shop-level reviews unavailable for %s, falling back to per-listing fetch",
+        shop_name,
+    )
+    return _fetch_listing_reviews(client, shop_name, shop_id)
+
+
+def _try_shop_reviews(
+    client: EtsyClient, shop_name: str, shop_id: int
+) -> list[dict[str, Any]] | None:
+    try:
+        raw = client.get_shop_reviews(shop_id)
+    except EtsyClientError as exc:
+        logger.warning("Shop-level reviews failed for %s: %s", shop_name, exc)
+        return None
+
+    if not raw:
+        return None
+
+    logger.info("Fetched %s shop-level reviews for %s", len(raw), shop_name)
+    return [
+        _normalize_review(r, shop_name=shop_name, shop_id=shop_id) for r in raw
+    ]
+
+
+def _fetch_listing_reviews(
+    client: EtsyClient, shop_name: str, shop_id: int
+) -> list[dict[str, Any]]:
+    listings = client.get_active_listings(shop_id)
+    logger.info("Found %s active listings for %s", len(listings), shop_name)
+
+    all_reviews: list[dict[str, Any]] = []
+    for listing in listings:
+        listing_id = listing["listing_id"]
+        try:
+            raw = client.get_listing_reviews(listing_id)
+        except EtsyClientError as exc:
+            logger.warning(
+                "Failed to fetch reviews for listing %s: %s", listing_id, exc
+            )
+            continue
+
+        for review in raw:
+            all_reviews.append(
+                _normalize_review(
+                    review,
+                    shop_name=shop_name,
+                    shop_id=shop_id,
+                    listing_id=listing_id,
+                )
+            )
+
+    logger.info("Fetched %s total reviews for %s", len(all_reviews), shop_name)
+    return all_reviews

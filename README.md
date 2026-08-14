@@ -20,23 +20,26 @@ This script pulls publicly visible data from Etsy's Open API v3 — active listi
 ## How it works
 
 1. Resolves a target shop name to its Etsy shop ID
-2. Fetches the shop's active listings via `GET /v3/application/shops/{shop_id}/listings/active`
-3. Fetches reviews per listing via `GET /v3/application/listings/{listing_id}/reviews`
-4. Aggregates results into a local CSV for personal analysis
+2. Tries shop-level reviews; falls back to active listings + per-listing reviews
+3. Aggregates results into a local CSV for personal analysis
 
 ## Requirements
 
 - Python 3.10+
-- An Etsy API key (see [Etsy's developer docs](https://developers.etsy.com/))
+- An approved Etsy Personal App (see [Etsy's developer docs](https://developers.etsy.com/))
 
-## Usage
+## Quick start
+
+See **[market-research/HOW_TO_USE.md](market-research/HOW_TO_USE.md)** for full setup: virtual environment, OAuth, GitHub Secrets, and CI scheduling.
 
 ```bash
-pip install -r requirements.txt
-python main.py --shop-name <etsy_shop_name>
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r market-research/requirements.txt
+python market-research/main.py --config market-research/config/shops.yaml
 ```
 
-Output is written to `output/reviews.csv`.
+Output is written to `market-research/output/reviews.csv`.
 
 ## Status
 
