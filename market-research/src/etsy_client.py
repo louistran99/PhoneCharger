@@ -146,8 +146,20 @@ class EtsyClient:
     def get_active_listings(self, shop_id: int) -> list[dict[str, Any]]:
         return self.get_paginated(f"/shops/{shop_id}/listings/active")
 
-    def get_shop_reviews(self, shop_id: int) -> list[dict[str, Any]]:
-        return self.get_paginated(f"/shops/{shop_id}/reviews")
+    def get_shop_reviews(
+        self, shop_id: int, *, min_created: int | None = None
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {}
+        if min_created is not None:
+            params["min_created"] = min_created
+        return self.get_paginated(f"/shops/{shop_id}/reviews", params=params or None)
 
-    def get_listing_reviews(self, listing_id: int) -> list[dict[str, Any]]:
-        return self.get_paginated(f"/listings/{listing_id}/reviews")
+    def get_listing_reviews(
+        self, listing_id: int, *, min_created: int | None = None
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {}
+        if min_created is not None:
+            params["min_created"] = min_created
+        return self.get_paginated(
+            f"/listings/{listing_id}/reviews", params=params or None
+        )

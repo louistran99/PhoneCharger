@@ -138,7 +138,7 @@ def main() -> None:
     print("\nNext steps:")
     print("  1. Add these to GitHub Secrets (Settings → Secrets → Actions):")
     print("     ETSY_API_KEY, ETSY_CLIENT_ID, ETSY_REFRESH_TOKEN")
-    print("  2. Run: python market-research/main.py --config market-research/config/shops.yaml")
+    print("  2. Run: python market-research/main.py")
 
 
 if __name__ == "__main__":
