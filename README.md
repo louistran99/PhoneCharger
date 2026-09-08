@@ -36,7 +36,7 @@ See **[market-research/HOW_TO_USE.md](market-research/HOW_TO_USE.md)** for full 
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r market-research/requirements.txt
-python market-research/main.py --config market-research/config/shops.yaml
+python market-research/main.py
 ```
 
 Output is written to `market-research/output/reviews.csv`.

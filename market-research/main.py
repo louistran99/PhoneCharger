@@ -7,32 +7,85 @@ import argparse
 import logging
 import sys
 from pathlib import Path
+from typing import Any
 
-import yaml
 from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from src.config import DEFAULT_SHOPS_YAML, load_shop_names, resolve_config_path
 from src.etsy_client import EtsyClient, EtsyClientError
-from src.export import write_reviews_csv
+from src.export import commit_results, merge_reviews, read_reviews_csv
 from src.fetch_reviews import fetch_reviews_for_shop
+from src.state import load_state, merge_bookmarks, min_created_for
+from src.validate import exit_code, validate_shops
 
 DEFAULT_OUTPUT = Path(__file__).parent / "output" / "reviews.csv"
 
+logger = logging.getLogger(__name__)
 
-def _load_shop_names(config_path: Path | None, cli_names: list[str]) -> list[str]:
-    names = list(cli_names)
-    if config_path:
-        with config_path.open(encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-        for entry in data.get("shops", []):
-            if isinstance(entry, str):
-                names.append(entry)
-            elif isinstance(entry, dict) and "name" in entry:
-                names.append(entry["name"])
-    if not names:
-        raise SystemExit("No shop names provided. Use --shop-name or --config.")
-    return names
+
+def run(
+    shop_names: list[str],
+    client: Any,
+    output_path: Path,
+    state_path: Path,
+    since: str,
+    config_hint: str = "shops.yaml",
+) -> int:
+    """Validate shops, fetch reviews, persist CSV then bookmarks. Returns exit code."""
+    valid, invalid = validate_shops(client, shop_names)
+    for name, message in invalid:
+        logger.error(
+            "Invalid shop '%s': %s Fix the name or remove it from %s.",
+            name,
+            message,
+            config_hint,
+        )
+
+    if not valid:
+        logger.error("No valid shops to fetch. Fix or remove the invalid names.")
+        return exit_code(valid=valid, invalid=invalid)
+
+    state = load_state(state_path)
+    fetched: list[dict[str, Any]] = []
+    fetch_errors: list[str] = []
+    fetched_names: list[str] = []
+
+    for entry in valid:
+        shop_name = entry["name"]
+        min_created = min_created_for(state, shop_name, since)
+        try:
+            reviews = fetch_reviews_for_shop(
+                client,
+                shop_name,
+                shop=entry["shop"],
+                min_created=min_created,
+            )
+        except EtsyClientError as exc:
+            logger.error("Failed to fetch reviews for %s: %s", shop_name, exc)
+            fetch_errors.append(shop_name)
+            continue
+        fetched.extend(reviews)
+        fetched_names.append(shop_name)
+
+    if since == "all":
+        to_write = fetched
+    else:
+        to_write = merge_reviews(read_reviews_csv(output_path), fetched)
+
+    new_state = merge_bookmarks(state, to_write, fetched_names)
+    commit_results(to_write, output_path, new_state, state_path)
+    logger.info("Wrote %s reviews to %s", len(to_write), output_path)
+
+    if invalid:
+        logger.error(
+            "Finished with %s invalid shop name(s). Fix or remove: %s",
+            len(invalid),
+            ", ".join(name for name, _ in invalid),
+        )
+
+    return exit_code(valid=valid, invalid=invalid, fetch_errors=fetch_errors)
 
 
 def main() -> None:
@@ -60,6 +113,12 @@ def main() -> None:
         help=f"Output CSV path (default: {DEFAULT_OUTPUT})",
     )
     parser.add_argument(
+        "--since",
+        choices=("last", "all"),
+        default="last",
+        help="Fetch only reviews since the last bookmark (default) or all reviews",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -72,20 +131,22 @@ def main() -> None:
         format="%(levelname)s: %(message)s",
     )
 
-    shop_names = _load_shop_names(args.config, args.shop_names)
-    client = EtsyClient()
+    config_path = args.config
+    if config_path is None and not args.shop_names:
+        config_path = DEFAULT_SHOPS_YAML
 
-    all_reviews: list[dict] = []
-    for shop_name in shop_names:
-        try:
-            reviews = fetch_reviews_for_shop(client, shop_name)
-            all_reviews.extend(reviews)
-        except EtsyClientError as exc:
-            logging.error("Failed to fetch reviews for %s: %s", shop_name, exc)
-            sys.exit(1)
-
-    write_reviews_csv(all_reviews, args.output)
-    logging.info("Wrote %s reviews to %s", len(all_reviews), args.output)
+    resolved = resolve_config_path(config_path)
+    shop_names = load_shop_names(resolved, args.shop_names)
+    hint = str(resolved) if resolved is not None else "the shop list"
+    code = run(
+        shop_names,
+        EtsyClient(),
+        args.output,
+        args.output.parent / "state.json",
+        args.since,
+        config_hint=hint,
+    )
+    raise SystemExit(code)
 
 
 if __name__ == "__main__":

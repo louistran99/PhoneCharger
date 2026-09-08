@@ -18,22 +18,33 @@ def _normalize_review(
     listing_id: int | None = None,
 ) -> dict[str, Any]:
     return {
+        "transaction_id": review.get("transaction_id"),
         "shop_name": shop_name,
         "shop_id": shop_id,
         "listing_id": listing_id or review.get("listing_id"),
         "rating": review.get("rating"),
         "review_text": review.get("review") or review.get("review_text") or "",
-        "created_timestamp": review.get("created_timestamp"),
+        "created_timestamp": review.get("created_timestamp")
+        or review.get("create_timestamp"),
         "reviewer": review.get("buyer_user_id") or review.get("user_id"),
     }
 
 
-def fetch_reviews_for_shop(client: EtsyClient, shop_name: str) -> list[dict[str, Any]]:
-    shop = client.find_shop_by_name(shop_name)
+def fetch_reviews_for_shop(
+    client: EtsyClient,
+    shop_name: str,
+    *,
+    shop: dict[str, Any] | None = None,
+    min_created: int | None = None,
+) -> list[dict[str, Any]]:
+    if shop is None:
+        shop = client.find_shop_by_name(shop_name)
     shop_id = shop["shop_id"]
     logger.info("Resolved shop %s -> shop_id %s", shop_name, shop_id)
 
-    reviews = _try_shop_reviews(client, shop_name, shop_id)
+    reviews = _try_shop_reviews(
+        client, shop_name, shop_id, min_created=min_created
+    )
     if reviews is not None:
         return reviews
 
@@ -41,14 +52,20 @@ def fetch_reviews_for_shop(client: EtsyClient, shop_name: str) -> list[dict[str,
         "Shop-level reviews unavailable for %s, falling back to per-listing fetch",
         shop_name,
     )
-    return _fetch_listing_reviews(client, shop_name, shop_id)
+    return _fetch_listing_reviews(
+        client, shop_name, shop_id, min_created=min_created
+    )
 
 
 def _try_shop_reviews(
-    client: EtsyClient, shop_name: str, shop_id: int
+    client: EtsyClient,
+    shop_name: str,
+    shop_id: int,
+    *,
+    min_created: int | None = None,
 ) -> list[dict[str, Any]] | None:
     try:
-        raw = client.get_shop_reviews(shop_id)
+        raw = client.get_shop_reviews(shop_id, min_created=min_created)
     except EtsyClientError as exc:
         logger.warning("Shop-level reviews failed for %s: %s", shop_name, exc)
         return None
@@ -63,7 +80,11 @@ def _try_shop_reviews(
 
 
 def _fetch_listing_reviews(
-    client: EtsyClient, shop_name: str, shop_id: int
+    client: EtsyClient,
+    shop_name: str,
+    shop_id: int,
+    *,
+    min_created: int | None = None,
 ) -> list[dict[str, Any]]:
     listings = client.get_active_listings(shop_id)
     logger.info("Found %s active listings for %s", len(listings), shop_name)
@@ -72,7 +93,7 @@ def _fetch_listing_reviews(
     for listing in listings:
         listing_id = listing["listing_id"]
         try:
-            raw = client.get_listing_reviews(listing_id)
+            raw = client.get_listing_reviews(listing_id, min_created=min_created)
         except EtsyClientError as exc:
             logger.warning(
                 "Failed to fetch reviews for listing %s: %s", listing_id, exc

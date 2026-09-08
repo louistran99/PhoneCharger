@@ -86,7 +86,9 @@ In the repo: **Settings → Secrets and variables → Actions → New repository
 
 ## Configure target shops
 
-Edit [config/shops.yaml](config/shops.yaml):
+[config/shops.yaml](config/shops.yaml) is the committed list used by GitHub Actions.
+
+Locally, the first run copies that file to **`config/shops.local.yaml`** (gitignored). Edit the local copy; do not commit it.
 
 ```yaml
 shops:
@@ -96,20 +98,41 @@ shops:
 
 Use the shop name as it appears in the Etsy URL (e.g. `https://www.etsy.com/shop/ShopName` → `ShopName`).
 
+Invalid names are logged and skipped. Valid shops are still fetched and written to CSV. The process exits `1` if any name is invalid so the typo is not silent. Exit `0` only when every configured shop resolves.
+
 ## Run locally
 
 ```bash
 source .venv/bin/activate
-python market-research/main.py --config market-research/config/shops.yaml
+python market-research/main.py
 ```
 
-Or pass shop names directly:
+That uses `config/shops.local.yaml` (created from `shops.yaml` on first run). Or pass an explicit config / shop names:
 
 ```bash
+python market-research/main.py --config market-research/config/shops.yaml
 python market-research/main.py --shop-name CompetitorShop1 --shop-name CompetitorShop2
 ```
 
+### Incremental vs full fetch
+
+| Flag | Behavior |
+|------|----------|
+| `--since last` (default) | Only reviews at or after the per-shop bookmark in `output/state.json`. Merges into the existing CSV and drops duplicates. |
+| `--since all` | Ignore bookmarks, re-download all reviews, overwrite the CSV. |
+
+First run has no bookmark, so it behaves like a full fetch and then saves `state.json`.
+
 Output is written to `market-research/output/reviews.csv`.
+
+## Tests
+
+```bash
+source .venv/bin/activate
+pytest market-research/tests
+```
+
+Uses a mocked Etsy client (no live API calls).
 
 ## GitHub Actions
 
@@ -118,6 +141,8 @@ Output is written to `market-research/output/reviews.csv`.
 1. Ensure GitHub Secrets are configured (see above).
 2. Go to **Actions → Fetch Etsy Reviews → Run workflow**.
 3. When the job completes, download the **reviews** artifact for the CSV.
+
+CI always passes `--since all` because GitHub-hosted runners have no local `state.json`. Incremental fetch (`--since last`) is a local optimization.
 
 ### Daily schedule
 
@@ -137,7 +162,8 @@ The workflow runs automatically at **12:00 UTC** daily once enabled on the defau
 |-------|--------------|-----|
 | **401 Unauthorized** | Invalid or expired access token | Re-run OAuth setup; check `ETSY_REFRESH_TOKEN` |
 | **403 Forbidden** | Missing OAuth scope or endpoint restriction | Re-run OAuth; shop-level reviews may be restricted — tool falls back to per-listing fetch |
-| **404 Not Found** | Wrong shop name or listing ID | Verify shop name in `shops.yaml` |
+| **Invalid shop '…': No shop found** | Shop name does not match Etsy | Fix the name in `shops.local.yaml` (local) or `shops.yaml` (CI), or remove it |
+| **404 Not Found** | Wrong shop name or listing ID | Verify shop name in `shops.yaml` / `shops.local.yaml` |
 | **429 Too Many Requests** | Rate limit hit | Script retries automatically; reduce shop count or wait |
 | **Refresh token expired** | Token older than ~90 days | Re-run `oauth_setup.py` and update GitHub Secrets |
 
