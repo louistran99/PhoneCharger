@@ -49,6 +49,11 @@ def merge_bookmarks(
 ) -> dict[str, Any]:
     """Advance bookmarks from persisted reviews after a successful CSV write.
 
+    ``fetched_shop_names`` lists shops whose review fetch completed. Only those
+    shops move forward. A shop with a skipped listing keeps its previous
+    bookmark, so the next ``--since last`` run still requests reviews older
+    than the timestamps that came back from the listings that succeeded.
+
     Shops with zero timestamps in the persisted set keep their previous bookmark.
     """
     shops = dict(state.get("shops") or {})
