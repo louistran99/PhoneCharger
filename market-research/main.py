@@ -56,7 +56,7 @@ def run(
         shop_name = entry["name"]
         min_created = min_created_for(state, shop_name, since)
         try:
-            reviews = fetch_reviews_for_shop(
+            result = fetch_reviews_for_shop(
                 client,
                 shop_name,
                 shop=entry["shop"],
@@ -66,13 +66,21 @@ def run(
             logger.error("Failed to fetch reviews for %s: %s", shop_name, exc)
             fetch_errors.append(shop_name)
             continue
-        fetched.extend(reviews)
-        fetched_names.append(shop_name)
+        fetched.extend(result.reviews)
+        if result.complete:
+            fetched_names.append(shop_name)
+        else:
+            logger.error(
+                "Incomplete review fetch for %s; leaving its bookmark unchanged.",
+                shop_name,
+            )
+            fetch_errors.append(shop_name)
 
-    if since == "all":
+    existing = read_reviews_csv(output_path)
+    if since == "all" and not fetch_errors:
         to_write = fetched
     else:
-        to_write = merge_reviews(read_reviews_csv(output_path), fetched)
+        to_write = merge_reviews(existing, fetched)
 
     new_state = merge_bookmarks(state, to_write, fetched_names)
     commit_results(to_write, output_path, new_state, state_path)

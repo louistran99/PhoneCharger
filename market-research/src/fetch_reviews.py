@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from src.etsy_client import EtsyClient, EtsyClientError
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ShopFetchResult:
+    """Reviews for one shop, and whether every requested listing was fetched."""
+
+    reviews: list[dict[str, Any]]
+    complete: bool
 
 
 def _normalize_review(
@@ -36,7 +45,7 @@ def fetch_reviews_for_shop(
     *,
     shop: dict[str, Any] | None = None,
     min_created: int | None = None,
-) -> list[dict[str, Any]]:
+) -> ShopFetchResult:
     if shop is None:
         shop = client.find_shop_by_name(shop_name)
     shop_id = shop["shop_id"]
@@ -46,7 +55,7 @@ def fetch_reviews_for_shop(
         client, shop_name, shop_id, min_created=min_created
     )
     if reviews is not None:
-        return reviews
+        return ShopFetchResult(reviews, complete=True)
 
     logger.info(
         "Shop-level reviews unavailable for %s, falling back to per-listing fetch",
@@ -85,11 +94,12 @@ def _fetch_listing_reviews(
     shop_id: int,
     *,
     min_created: int | None = None,
-) -> list[dict[str, Any]]:
+) -> ShopFetchResult:
     listings = client.get_active_listings(shop_id)
     logger.info("Found %s active listings for %s", len(listings), shop_name)
 
     all_reviews: list[dict[str, Any]] = []
+    complete = True
     for listing in listings:
         listing_id = listing["listing_id"]
         try:
@@ -98,6 +108,7 @@ def _fetch_listing_reviews(
             logger.warning(
                 "Failed to fetch reviews for listing %s: %s", listing_id, exc
             )
+            complete = False
             continue
 
         for review in raw:
@@ -111,4 +122,4 @@ def _fetch_listing_reviews(
             )
 
     logger.info("Fetched %s total reviews for %s", len(all_reviews), shop_name)
-    return all_reviews
+    return ShopFetchResult(all_reviews, complete=complete)
