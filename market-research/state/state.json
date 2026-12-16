@@ -1,3 +1,22 @@
 {
-  "shops": {}
+  "shops": {
+    "FootnoteAccessories": {
+      "max_created_timestamp": 1796136093
+    },
+    "CraftKittiesFr": {
+      "max_created_timestamp": 1797131950
+    },
+    "KTFshopStudio": {
+      "max_created_timestamp": 1797348298
+    },
+    "LohaCustomOfficial": {
+      "max_created_timestamp": 1797288268
+    },
+    "TheEdenGrove": {
+      "max_created_timestamp": 1797119525
+    },
+    "PrairielandDesign": {
+      "max_created_timestamp": 1797385648
+    }
+  }
 }
