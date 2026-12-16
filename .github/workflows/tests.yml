@@ -1,0 +1,30 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    # The daily fetch job commits bookmark updates; they change no code.
+    paths-ignore:
+      - market-research/state/**
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: market-research/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r market-research/requirements.txt
+
+      - name: Run tests
+        run: pytest

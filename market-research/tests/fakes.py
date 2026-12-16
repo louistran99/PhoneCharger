@@ -39,8 +39,11 @@ class FakeEtsyClient:
         self.shop_reviews_error = shop_reviews_error
         self.min_created_calls: list[int | None] = []
         self.listing_min_created_calls: list[tuple[int, int | None]] = []
+        self.active_listings_calls: list[int] = []
+        self.request_count = 0
 
     def find_shop_by_name(self, shop_name: str) -> dict[str, Any]:
+        self.request_count += 1
         if shop_name not in self.shops:
             raise EtsyClientError(f"No shop found for name: {shop_name}")
         return self.shops[shop_name]
@@ -48,17 +51,21 @@ class FakeEtsyClient:
     def get_shop_reviews(
         self, shop_id: int, *, min_created: int | None = None
     ) -> list[dict[str, Any]]:
+        self.request_count += 1
         self.min_created_calls.append(min_created)
         if self.shop_reviews_error:
             raise EtsyClientError(f"shop reviews unavailable for {shop_id}")
         return _at_or_after(self.reviews_by_shop_id.get(shop_id, []), min_created)
 
     def get_active_listings(self, shop_id: int) -> list[dict[str, Any]]:
+        self.request_count += 1
+        self.active_listings_calls.append(shop_id)
         return list(self.listings_by_shop_id.get(shop_id, []))
 
     def get_listing_reviews(
         self, listing_id: int, *, min_created: int | None = None
     ) -> list[dict[str, Any]]:
+        self.request_count += 1
         self.listing_min_created_calls.append((listing_id, min_created))
         if listing_id in self.listing_errors:
             raise EtsyClientError(f"Failed to fetch reviews for listing {listing_id}")

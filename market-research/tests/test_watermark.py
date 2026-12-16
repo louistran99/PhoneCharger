@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -345,3 +346,53 @@ def test_since_all_partial_listing_failure_keeps_prior_reviews(tmp_path: Path) -
     assert code == 1
     assert {row["transaction_id"] for row in read_reviews_csv(csv_path)} == {"1", "2"}
     assert load_state(state_path)["shops"][SHOP]["max_created_timestamp"] == 2000
+
+
+def test_since_last_logs_bookmark_and_per_shop_call_summary(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    state_path = tmp_path / "state.json"
+    save_state({"shops": {SHOP: {"max_created_timestamp": 1000}}}, state_path)
+    client = FakeEtsyClient(SHOPS, {SHOP_ID: [_review(1, 1000), _review(2, 2000)]})
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        run([SHOP], client, tmp_path / "reviews.csv", state_path, since="last")
+
+    assert (
+        f"Shop {SHOP}: since=last min_created=1000 (1970-01-01T00:16:40Z)"
+        in caplog.messages
+    )
+    assert (
+        f"Shop {SHOP}: 1 API calls, 2 reviews, "
+        "bookmark 1000 (1970-01-01T00:16:40Z) -> 2000 (1970-01-01T00:33:20Z)"
+        in caplog.messages
+    )
+
+
+def test_first_run_logs_full_fetch(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = FakeEtsyClient(SHOPS, {SHOP_ID: [_review(1, 1000)]})
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        run([SHOP], client, tmp_path / "reviews.csv", tmp_path / "state.json", since="last")
+
+    assert f"Shop {SHOP}: since=last, no bookmark, full fetch" in caplog.messages
+    assert (
+        f"Shop {SHOP}: 1 API calls, 1 reviews, "
+        "bookmark none -> 1000 (1970-01-01T00:16:40Z)"
+        in caplog.messages
+    )
+
+
+def test_since_all_logs_full_fetch(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    state_path = tmp_path / "state.json"
+    save_state({"shops": {SHOP: {"max_created_timestamp": 1000}}}, state_path)
+    client = FakeEtsyClient(SHOPS, {SHOP_ID: [_review(1, 1000)]})
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        run([SHOP], client, tmp_path / "reviews.csv", state_path, since="all")
+
+    assert f"Shop {SHOP}: since=all, full fetch" in caplog.messages

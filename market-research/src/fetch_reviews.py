@@ -79,7 +79,10 @@ def _try_shop_reviews(
         logger.warning("Shop-level reviews failed for %s: %s", shop_name, exc)
         return None
 
-    if not raw:
+    # On a full fetch, an empty shop-level result is ambiguous, so the caller
+    # cross-checks per listing. With a bookmark, empty just means nothing new,
+    # and falling back would re-request every listing on each quiet day.
+    if not raw and min_created is None:
         return None
 
     logger.info("Fetched %s shop-level reviews for %s", len(raw), shop_name)
