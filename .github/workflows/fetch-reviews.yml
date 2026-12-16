@@ -51,10 +51,23 @@ jobs:
           ETSY_REFRESH_TOKEN: ${{ secrets.ETSY_REFRESH_TOKEN }}
           ETSY_CLIENT_ID: ${{ secrets.ETSY_CLIENT_ID }}
 
-      # Also runs after a partial failure: bookmarks only advance for shops
-      # whose fetch completed, so saving them is always safe.
-      - name: Commit bookmarks
+      # In CI this artifact is the only copy of the run's reviews, so it must be
+      # stored before the bookmarks move past them. Runs after a partial fetch
+      # failure too: whatever was fetched is still worth keeping.
+      - name: Upload reviews
+        id: upload
         if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reviews-${{ github.run_id }}
+          path: market-research/output/reviews.csv
+          if-no-files-found: error
+
+      # Only after the upload succeeded. Bookmarks only advance for shops whose
+      # fetch completed, so committing after a partial failure is safe. If this
+      # step fails, the next run simply re-fetches the same reviews.
+      - name: Commit bookmarks
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -66,9 +79,3 @@ jobs:
           git commit -m "chore(state): update review bookmarks (run ${{ github.run_id }})"
           git pull --rebase origin "$GITHUB_REF_NAME"
           git push origin "HEAD:$GITHUB_REF_NAME"
-
-      - uses: actions/upload-artifact@v4
-        if: success() || failure()
-        with:
-          name: reviews-${{ github.run_id }}
-          path: market-research/output/

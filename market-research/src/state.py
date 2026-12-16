@@ -36,6 +36,11 @@ def min_created_for(state: dict[str, Any], shop_name: str, since: str) -> int | 
     return int(value)
 
 
+def bookmark_source(state: dict[str, Any], shop_name: str) -> str | None:
+    """Endpoint that produced the shop's bookmark, or None if unknown."""
+    return (state.get("shops") or {}).get(shop_name, {}).get("source")
+
+
 def _as_int(value: Any) -> int | None:
     if value is None or value == "":
         return None
@@ -45,12 +50,13 @@ def _as_int(value: Any) -> int | None:
 def merge_bookmarks(
     state: dict[str, Any],
     reviews: list[dict[str, Any]],
-    fetched_shop_names: list[str],
+    fetched_sources: dict[str, str],
 ) -> dict[str, Any]:
     """Advance bookmarks from persisted reviews after a successful CSV write.
 
-    ``fetched_shop_names`` lists shops whose review fetch completed. Only those
-    shops move forward. A shop with a skipped listing keeps its previous
+    ``fetched_sources`` maps each shop whose review fetch completed to the
+    endpoint its reviews came from. Only those shops move forward, and the
+    source is stored with the bookmark. A shop with a skipped listing keeps its previous
     bookmark, so the next ``--since last`` run still requests reviews older
     than the timestamps that came back from the listings that succeeded.
 
@@ -67,8 +73,8 @@ def merge_bookmarks(
         if prev is None or ts > prev:
             max_by_shop[name] = ts
 
-    for name in fetched_shop_names:
+    for name, source in fetched_sources.items():
         if name in max_by_shop:
-            shops[name] = {"max_created_timestamp": max_by_shop[name]}
+            shops[name] = {"max_created_timestamp": max_by_shop[name], "source": source}
 
     return {"shops": shops}

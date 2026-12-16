@@ -150,7 +150,8 @@ Uses a mocked Etsy client (no live API calls).
 
 CI runs `--since last` against the committed bookmark file [`state/state.json`](state/state.json):
 
-- After each run, the job commits the updated `state.json` back to the branch it ran on, as `github-actions[bot]`. If no bookmark moved, nothing is committed. It also commits after a partial failure, because bookmarks only advance for shops whose fetch completed.
+- After each run uploads its artifact, the job commits the updated `state.json` back to the branch it ran on, as `github-actions[bot]`. If the upload fails, the bookmarks are not committed, so the next run fetches those reviews again instead of skipping them. If no bookmark moved, nothing is committed. The job also commits after a partial failure, because bookmarks only advance for shops whose fetch completed.
+- Each bookmark records which endpoint produced it (`"source": "shop"` or `"listings"`). An empty shop-level response counts as "no new reviews" only when the source is `shop`. Otherwise, including old bookmarks with no source, the run still checks every listing, so shops whose reviews only appear per listing are never skipped.
 - Each run's artifact holds **only the reviews that run fetched**, not the full history. The first run with empty bookmarks, or any `since=all` run, is a full baseline. Artifacts expire after the repository's retention period (90 days by default), so download a baseline you want to keep.
 - To check that a run was incremental, open its log: every shop should show `since=last min_created=…`, and every `GET /shops/<id>/reviews` line should carry `min_created`.
 - Local runs use the gitignored `output/state.json` and never touch the committed file.

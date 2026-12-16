@@ -17,8 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from src.config import DEFAULT_SHOPS_YAML, load_shop_names, resolve_config_path
 from src.etsy_client import EtsyClient, EtsyClientError
 from src.export import commit_results, merge_reviews, read_reviews_csv
-from src.fetch_reviews import fetch_reviews_for_shop
-from src.state import load_state, merge_bookmarks, min_created_for
+from src.fetch_reviews import SOURCE_SHOP, fetch_reviews_for_shop
+from src.state import bookmark_source, load_state, merge_bookmarks, min_created_for
 from src.validate import exit_code, validate_shops
 
 DEFAULT_OUTPUT = Path(__file__).parent / "output" / "reviews.csv"
@@ -34,16 +34,19 @@ def _format_bookmark(value: Any) -> str:
     return f"{ts} ({iso})"
 
 
-def _log_fetch_mode(shop_name: str, since: str, min_created: int | None) -> None:
+def _log_fetch_mode(
+    shop_name: str, since: str, min_created: int | None, source: str | None
+) -> None:
     if since == "all":
         logger.info("Shop %s: since=all, full fetch", shop_name)
     elif min_created is None:
         logger.info("Shop %s: since=last, no bookmark, full fetch", shop_name)
     else:
         logger.info(
-            "Shop %s: since=last min_created=%s",
+            "Shop %s: since=last min_created=%s source=%s",
             shop_name,
             _format_bookmark(min_created),
+            source or "unknown",
         )
 
 
@@ -76,14 +79,15 @@ def run(
     state = load_state(state_path)
     fetched: list[dict[str, Any]] = []
     fetch_errors: list[str] = []
-    fetched_names: list[str] = []
+    fetched_sources: dict[str, str] = {}
     # shop name -> (API calls made, reviews returned) for the end-of-run summary.
     stats: dict[str, tuple[int, int]] = {}
 
     for entry in valid:
         shop_name = entry["name"]
         min_created = min_created_for(state, shop_name, since)
-        _log_fetch_mode(shop_name, since, min_created)
+        source = bookmark_source(state, shop_name)
+        _log_fetch_mode(shop_name, since, min_created, source)
         calls_before = client.request_count
         try:
             result = fetch_reviews_for_shop(
@@ -91,6 +95,9 @@ def run(
                 shop_name,
                 shop=entry["shop"],
                 min_created=min_created,
+                trust_empty_shop_reviews=(
+                    min_created is not None and source == SOURCE_SHOP
+                ),
             )
         except EtsyClientError as exc:
             logger.error("Failed to fetch reviews for %s: %s", shop_name, exc)
@@ -100,7 +107,7 @@ def run(
         stats[shop_name] = (client.request_count - calls_before, len(result.reviews))
         fetched.extend(result.reviews)
         if result.complete:
-            fetched_names.append(shop_name)
+            fetched_sources[shop_name] = result.source
         else:
             logger.error(
                 "Incomplete review fetch for %s; leaving its bookmark unchanged.",
@@ -114,7 +121,7 @@ def run(
     else:
         to_write = merge_reviews(existing, fetched)
 
-    new_state = merge_bookmarks(state, to_write, fetched_names)
+    new_state = merge_bookmarks(state, to_write, fetched_sources)
     commit_results(to_write, output_path, new_state, state_path)
     logger.info("Wrote %s reviews to %s", len(to_write), output_path)
 

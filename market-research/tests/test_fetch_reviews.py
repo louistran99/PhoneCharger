@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.fetch_reviews import fetch_reviews_for_shop
+from src.fetch_reviews import SOURCE_LISTINGS, SOURCE_SHOP, fetch_reviews_for_shop
 from tests.fakes import FakeEtsyClient
 
 SHOP = "FootnoteAccessories"
@@ -30,17 +30,45 @@ def _client(**kwargs: object) -> FakeEtsyClient:
     )
 
 
-def test_bookmark_with_no_new_shop_reviews_skips_listing_fan_out() -> None:
+def test_trusted_empty_shop_reviews_skip_listing_fan_out() -> None:
     client = _client()
 
-    result = fetch_reviews_for_shop(client, SHOP, shop=SHOP_ENTRY, min_created=5000)
+    result = fetch_reviews_for_shop(
+        client,
+        SHOP,
+        shop=SHOP_ENTRY,
+        min_created=5000,
+        trust_empty_shop_reviews=True,
+    )
 
     assert result.reviews == []
     assert result.complete is True
+    assert result.source == SOURCE_SHOP
     assert client.min_created_calls == [5000]
     assert client.active_listings_calls == []
     assert client.listing_min_created_calls == []
     assert client.request_count == 1
+
+
+def test_untrusted_empty_shop_reviews_fall_back_to_listings_with_bookmark() -> None:
+    client = _client()
+
+    result = fetch_reviews_for_shop(client, SHOP, shop=SHOP_ENTRY, min_created=5000)
+
+    assert client.active_listings_calls == [SHOP_ID]
+    assert client.listing_min_created_calls == [(100, 5000), (200, 5000)]
+    assert result.reviews == []
+    assert result.source == SOURCE_LISTINGS
+
+
+def test_non_empty_shop_reviews_report_shop_source() -> None:
+    client = _client()
+
+    result = fetch_reviews_for_shop(client, SHOP, shop=SHOP_ENTRY, min_created=None)
+
+    assert [r["transaction_id"] for r in result.reviews] == [1]
+    assert result.source == SOURCE_SHOP
+    assert client.active_listings_calls == []
 
 
 def test_full_fetch_with_empty_shop_reviews_falls_back_to_listings() -> None:
@@ -57,12 +85,19 @@ def test_full_fetch_with_empty_shop_reviews_falls_back_to_listings() -> None:
     assert client.listing_min_created_calls == [(100, None)]
     assert [r["transaction_id"] for r in result.reviews] == [1]
     assert result.complete is True
+    assert result.source == SOURCE_LISTINGS
 
 
-def test_shop_reviews_error_with_bookmark_falls_back_with_min_created() -> None:
+def test_shop_reviews_error_falls_back_even_when_empty_is_trusted() -> None:
     client = _client(shop_reviews_error=True)
 
-    result = fetch_reviews_for_shop(client, SHOP, shop=SHOP_ENTRY, min_created=1000)
+    result = fetch_reviews_for_shop(
+        client,
+        SHOP,
+        shop=SHOP_ENTRY,
+        min_created=1000,
+        trust_empty_shop_reviews=True,
+    )
 
     assert client.active_listings_calls == [SHOP_ID]
     assert client.listing_min_created_calls == [(100, 1000), (200, 1000)]
