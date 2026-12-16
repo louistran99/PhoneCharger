@@ -4,6 +4,26 @@ on:
   schedule:
     - cron: "0 12 * * *"
   workflow_dispatch:
+    inputs:
+      since:
+        description: "last = only reviews after the committed bookmarks; all = full re-fetch"
+        type: choice
+        options:
+          - last
+          - all
+        default: last
+
+# The job commits updated bookmarks back to the branch it ran on.
+permissions:
+  contents: write
+
+# Runs must not overlap: each one reads and rewrites the committed state.json.
+concurrency:
+  group: fetch-reviews-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  STATE_FILE: market-research/state/state.json
 
 jobs:
   fetch:
@@ -14,19 +34,48 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: market-research/requirements.txt
 
       - name: Install dependencies
         run: pip install -r market-research/requirements.txt
 
       - name: Fetch reviews
-        run: python market-research/main.py --config market-research/config/shops.yaml --since all
+        run: >-
+          python market-research/main.py
+          --config market-research/config/shops.yaml
+          --since "${{ inputs.since || 'last' }}"
+          --state "$STATE_FILE"
         env:
           ETSY_API_KEY: ${{ secrets.ETSY_API_KEY }}
           ETSY_REFRESH_TOKEN: ${{ secrets.ETSY_REFRESH_TOKEN }}
           ETSY_CLIENT_ID: ${{ secrets.ETSY_CLIENT_ID }}
 
-      - uses: actions/upload-artifact@v4
-        if: always()
+      # In CI this artifact is the only copy of the run's reviews, so it must be
+      # stored before the bookmarks move past them. Runs after a partial fetch
+      # failure too: whatever was fetched is still worth keeping.
+      - name: Upload reviews
+        id: upload
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
         with:
-          name: reviews
-          path: market-research/output/
+          name: reviews-${{ github.run_id }}
+          path: market-research/output/reviews.csv
+          if-no-files-found: error
+
+      # Only after the upload succeeded. Bookmarks only advance for shops whose
+      # fetch completed, so committing after a partial failure is safe. If this
+      # step fails, the next run simply re-fetches the same reviews.
+      - name: Commit bookmarks
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$STATE_FILE"
+          if git diff --cached --quiet; then
+            echo "Bookmarks unchanged; nothing to commit."
+            exit 0
+          fi
+          git commit -m "chore(state): update review bookmarks (run ${{ github.run_id }})"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

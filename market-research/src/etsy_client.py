@@ -33,6 +33,7 @@ class EtsyClient:
         self.refresh_token = refresh_token or os.environ["ETSY_REFRESH_TOKEN"]
         self._access_token: str | None = None
         self._session = requests.Session()
+        self.request_count = 0
 
     def refresh_access_token(self) -> str:
         response = self._session.post(
@@ -45,6 +46,8 @@ class EtsyClient:
             headers={"Content-Type": "application/x-www-form-urlencoded"},
             timeout=30,
         )
+        self.request_count += 1
+        logger.info("Etsy API POST oauth token -> %s", response.status_code)
         if not response.ok:
             raise EtsyClientError(
                 f"Token refresh failed with status {response.status_code}"
@@ -78,6 +81,14 @@ class EtsyClient:
                 headers=self._headers(),
                 params=params,
                 timeout=60,
+            )
+            self.request_count += 1
+            logger.info(
+                "Etsy API %s %s params=%s -> %s",
+                method,
+                path,
+                dict(params or {}),
+                response.status_code,
             )
 
             if response.status_code == 401 and attempt == 0:
@@ -137,7 +148,7 @@ class EtsyClient:
         return results
 
     def find_shop_by_name(self, shop_name: str) -> dict[str, Any]:
-        data = self.get(f"/shops", params={"shop_name": shop_name})
+        data = self.get("/shops", params={"shop_name": shop_name})
         results = data.get("results", [])
         if not results:
             raise EtsyClientError(f"No shop found for name: {shop_name}")

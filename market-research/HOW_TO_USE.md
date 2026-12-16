@@ -118,10 +118,13 @@ python market-research/main.py --shop-name CompetitorShop1 --shop-name Competito
 
 | Flag | Behavior |
 |------|----------|
-| `--since last` (default) | Only reviews at or after the per-shop bookmark in `output/state.json`. Merges into the existing CSV and drops duplicates. |
+| `--since last` (default) | Only reviews at or after the per-shop bookmark in the state file. Merges into the existing CSV and drops duplicates. |
 | `--since all` | Ignore bookmarks, re-download all reviews, overwrite the CSV. |
+| `--state PATH` | Bookmark file to read and update. Defaults to `state.json` next to `--output` (`output/state.json`, gitignored). |
 
 First run has no bookmark, so it behaves like a full fetch and then saves `state.json`.
+
+Each run logs every Etsy API call (method, path, query params, status). For each shop it also logs the fetch mode (`since=last min_created=…` or `full fetch`), and a closing summary: API calls made, reviews returned, and how the bookmark moved.
 
 Output is written to `market-research/output/reviews.csv`.
 
@@ -140,9 +143,18 @@ Uses a mocked Etsy client (no live API calls).
 
 1. Ensure GitHub Secrets are configured (see above).
 2. Go to **Actions → Fetch Etsy Reviews → Run workflow**.
-3. When the job completes, download the **reviews** artifact for the CSV.
+3. Leave **since** at `last`, or pick `all` to re-fetch every review and reset the bookmarks.
+4. When the job completes, download the `reviews-<run id>` artifact for the CSV.
 
-CI always passes `--since all` because GitHub-hosted runners have no local `state.json`. Incremental fetch (`--since last`) is a local optimization.
+### Incremental fetch in CI
+
+CI runs `--since last` against the committed bookmark file [`state/state.json`](state/state.json):
+
+- After each run uploads its artifact, the job commits the updated `state.json` back to the branch it ran on, as `github-actions[bot]`. If the upload fails, the bookmarks are not committed, so the next run fetches those reviews again instead of skipping them. If no bookmark moved, nothing is committed. The job also commits after a partial failure, because bookmarks only advance for shops whose fetch completed.
+- Each bookmark records which endpoint produced it (`"source": "shop"` or `"listings"`). An empty shop-level response counts as "no new reviews" only when the source is `shop`. Otherwise, including old bookmarks with no source, the run still checks every listing, so shops whose reviews only appear per listing are never skipped.
+- Each run's artifact holds **only the reviews that run fetched**, not the full history. The first run with empty bookmarks, or any `since=all` run, is a full baseline. Artifacts expire after the repository's retention period (90 days by default), so download a baseline you want to keep.
+- To check that a run was incremental, open its log: every shop should show `since=last min_created=…`, and every `GET /shops/<id>/reviews` line should carry `min_created`.
+- Local runs use the gitignored `output/state.json` and never touch the committed file.
 
 ### Daily schedule
 

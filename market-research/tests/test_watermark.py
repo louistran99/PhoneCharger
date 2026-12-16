@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
 
 from src.export import commit_results, merge_reviews, read_reviews_csv, review_key
+from src.fetch_reviews import SOURCE_LISTINGS, SOURCE_SHOP
 from src.state import load_state, merge_bookmarks, min_created_for, save_state
 from tests.fakes import FakeEtsyClient
 
@@ -214,7 +216,7 @@ def test_min_created_for_helpers() -> None:
 
 def test_merge_bookmarks_skips_shops_with_no_timestamps() -> None:
     old = {"shops": {SHOP: {"max_created_timestamp": 1000}}}
-    new = merge_bookmarks(old, [{"shop_name": SHOP}], [SHOP])
+    new = merge_bookmarks(old, [{"shop_name": SHOP}], {SHOP: "shop"})
     assert new["shops"][SHOP]["max_created_timestamp"] == 1000
 
 
@@ -345,3 +347,135 @@ def test_since_all_partial_listing_failure_keeps_prior_reviews(tmp_path: Path) -
     assert code == 1
     assert {row["transaction_id"] for row in read_reviews_csv(csv_path)} == {"1", "2"}
     assert load_state(state_path)["shops"][SHOP]["max_created_timestamp"] == 2000
+
+
+def test_since_last_logs_bookmark_and_per_shop_call_summary(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    state_path = tmp_path / "state.json"
+    save_state({"shops": {SHOP: {"max_created_timestamp": 1000}}}, state_path)
+    client = FakeEtsyClient(SHOPS, {SHOP_ID: [_review(1, 1000), _review(2, 2000)]})
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        run([SHOP], client, tmp_path / "reviews.csv", state_path, since="last")
+
+    assert (
+        f"Shop {SHOP}: since=last min_created=1000 (1970-01-01T00:16:40Z) source=unknown"
+        in caplog.messages
+    )
+    assert (
+        f"Shop {SHOP}: 1 API calls, 2 reviews, "
+        "bookmark 1000 (1970-01-01T00:16:40Z) -> 2000 (1970-01-01T00:33:20Z)"
+        in caplog.messages
+    )
+
+
+def test_first_run_logs_full_fetch(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = FakeEtsyClient(SHOPS, {SHOP_ID: [_review(1, 1000)]})
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        run([SHOP], client, tmp_path / "reviews.csv", tmp_path / "state.json", since="last")
+
+    assert f"Shop {SHOP}: since=last, no bookmark, full fetch" in caplog.messages
+    assert (
+        f"Shop {SHOP}: 1 API calls, 1 reviews, "
+        "bookmark none -> 1000 (1970-01-01T00:16:40Z)"
+        in caplog.messages
+    )
+
+
+def test_since_all_logs_full_fetch(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    state_path = tmp_path / "state.json"
+    save_state({"shops": {SHOP: {"max_created_timestamp": 1000}}}, state_path)
+    client = FakeEtsyClient(SHOPS, {SHOP_ID: [_review(1, 1000)]})
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        run([SHOP], client, tmp_path / "reviews.csv", state_path, since="all")
+
+    assert f"Shop {SHOP}: since=all, full fetch" in caplog.messages
+
+
+def test_listing_sourced_bookmark_still_checks_listings_when_shop_level_is_empty(
+    tmp_path: Path,
+) -> None:
+    """Shop-level reviews stay empty for this shop; its reviews only show up per listing."""
+    csv_path = tmp_path / "reviews.csv"
+    state_path = tmp_path / "state.json"
+    client = FakeEtsyClient(
+        SHOPS,
+        {SHOP_ID: []},
+        listings_by_shop_id={SHOP_ID: [{"listing_id": 100}]},
+        reviews_by_listing_id={100: [_review(1, 1000, listing_id=100)]},
+    )
+    assert run([SHOP], client, csv_path, state_path, since="last") == 0
+    assert load_state(state_path)["shops"][SHOP]["max_created_timestamp"] == 1000
+
+    client.reviews_by_listing_id[100].append(_review(2, 3000, listing_id=100))
+    client.listing_min_created_calls.clear()
+    assert run([SHOP], client, csv_path, state_path, since="last") == 0
+
+    assert client.listing_min_created_calls == [(100, 1000)]
+    assert {row["transaction_id"] for row in read_reviews_csv(csv_path)} == {"1", "2"}
+    assert load_state(state_path)["shops"][SHOP]["max_created_timestamp"] == 3000
+
+
+def test_bookmark_records_the_source_endpoint(tmp_path: Path) -> None:
+    state_path = tmp_path / "state.json"
+    client = FakeEtsyClient(SHOPS, {SHOP_ID: [_review(1, 1000)]})
+
+    run([SHOP], client, tmp_path / "reviews.csv", state_path, since="last")
+
+    assert load_state(state_path)["shops"][SHOP] == {
+        "max_created_timestamp": 1000,
+        "source": SOURCE_SHOP,
+    }
+
+
+def test_shop_sourced_bookmark_with_no_new_reviews_skips_listings(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    state_path = tmp_path / "state.json"
+    save_state(
+        {"shops": {SHOP: {"max_created_timestamp": 1000, "source": SOURCE_SHOP}}},
+        state_path,
+    )
+    client = FakeEtsyClient(
+        SHOPS,
+        {SHOP_ID: [_review(1, 900)]},
+        listings_by_shop_id={SHOP_ID: [{"listing_id": 100}]},
+    )
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        code = run([SHOP], client, tmp_path / "reviews.csv", state_path, since="last")
+
+    assert code == 0
+    assert client.active_listings_calls == []
+    assert load_state(state_path)["shops"][SHOP]["max_created_timestamp"] == 1000
+    assert (
+        f"Shop {SHOP}: since=last min_created=1000 (1970-01-01T00:16:40Z) source=shop"
+        in caplog.messages
+    )
+
+
+def test_bookmark_without_source_still_checks_listings(tmp_path: Path) -> None:
+    """Bookmarks written before sources were recorded are not trusted when empty."""
+    state_path = tmp_path / "state.json"
+    save_state({"shops": {SHOP: {"max_created_timestamp": 1000}}}, state_path)
+    client = FakeEtsyClient(
+        SHOPS,
+        {SHOP_ID: []},
+        listings_by_shop_id={SHOP_ID: [{"listing_id": 100}]},
+        reviews_by_listing_id={100: [_review(2, 2000, listing_id=100)]},
+    )
+
+    run([SHOP], client, tmp_path / "reviews.csv", state_path, since="last")
+
+    assert client.listing_min_created_calls == [(100, 1000)]
+    assert load_state(state_path)["shops"][SHOP] == {
+        "max_created_timestamp": 2000,
+        "source": SOURCE_LISTINGS,
+    }
