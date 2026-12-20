@@ -162,11 +162,13 @@ The workflow runs automatically at **12:00 UTC** daily once enabled on the defau
 
 ## Security
 
-- Never commit `.env` or paste real keys into source files.
+- Never commit `.env` or paste real keys into source files. `.env.example` holds placeholders only.
 - Secrets are read from environment variables only.
+- Every pull request and push to `main` runs a [gitleaks](https://github.com/gitleaks/gitleaks) scan over the full git history (`.github/workflows/secret-scan.yml`, rules in `.gitleaks.toml`). To catch a leak before it is committed, install the local hook once: `pip install pre-commit && pre-commit install`.
+- Keep browser profiles, invoices, chat exports and other personal files out of the repo folder. `.gitignore` covers the known ones (`.chrome-tmp/`, `Invoices/`, `conversation-export-*.md`, `*.zip`); check `git status` before `git add .`.
 - The script does not log headers, tokens, or full API request objects.
 - CSV output contains review data only — no credentials.
-- If a secret is ever committed: rotate it in the Etsy Developer Portal immediately and update GitHub Secrets.
+- If a secret is ever committed: rotate it in the Etsy Developer Portal immediately and update GitHub Secrets. Then remove it from the file, and add the finding's fingerprint (from the scan log) to `.gitleaksignore` with a note saying it was rotated, so the old commit stops failing the scan.
 
 ## Troubleshooting
 

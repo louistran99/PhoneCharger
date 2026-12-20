@@ -1,8 +1,20 @@
 .venv/
-.env
 __pycache__/
 *.pyc
 *.pyo
 .DS_Store
+
+# Credentials: only the placeholder template is tracked.
+.env
+.env.*
+!.env.example
+
+# Local-only data that must never be committed: browser profiles,
+# purchase records, chat exports, and downloaded review archives.
+.chrome-tmp/
+Invoices/
+market-research/conversation-export-*.md
+*.zip
+
 market-research/output/
 market-research/config/shops.local.yaml

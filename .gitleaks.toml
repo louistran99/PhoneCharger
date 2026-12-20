@@ -1,0 +1,44 @@
+# gitleaks configuration: https://github.com/gitleaks/gitleaks
+#
+# Extends the built-in rules with Etsy-specific ones. The built-in
+# `etsy-access-token` rule misses the `keystring:shared_secret` form that
+# ETSY_API_KEY uses, which is how KAN-99's leak went unnoticed.
+
+title = "PhoneCharger gitleaks config"
+
+[extend]
+useDefault = true
+
+# Any ETSY_* credential assigned a value that is not a placeholder, in env
+# files, docs, YAML or code. Values that are placeholders (your_*), empty,
+# or GitHub Actions expressions (${{ secrets.X }}) are allowed.
+[[rules]]
+id = "etsy-credential-assignment"
+description = "Etsy credential assigned a literal value"
+regex = '''\bETSY_(?:API_KEY|CLIENT_ID|REFRESH_TOKEN)\s*[=:]\s*["']?([^\s"'#]+)'''
+secretGroup = 1
+keywords = ["etsy_"]
+
+  [[rules.allowlists]]
+  regexTarget = "secret"
+  regexes = [
+    '''^your_[a-z_]+(?::your_[a-z_]+)?$''',
+    '''^\$\{\{''',
+  ]
+
+# An Etsy API key pair, "{24-char keystring}:{shared secret}", anywhere.
+[[rules]]
+id = "etsy-api-key-pair"
+description = "Etsy API keystring:shared_secret pair"
+regex = '''\b([a-z0-9]{24}:[a-z0-9]{8,})\b'''
+secretGroup = 1
+keywords = [":"]
+entropy = 3.0
+
+# The format example in market-research/HOW_TO_USE.md. It is not a credential.
+[[allowlists]]
+description = "Documented fake Etsy credentials"
+regexTarget = "match"
+regexes = [
+  '''1aa2bb33c44d55eeeeee6fff''',
+]
