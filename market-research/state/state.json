@@ -9,11 +9,11 @@
       "source": "shop"
     },
     "KTFshopStudio": {
-      "max_created_timestamp": 1797694719,
+      "max_created_timestamp": 1797740703,
       "source": "shop"
     },
     "LohaCustomOfficial": {
-      "max_created_timestamp": 1797630699,
+      "max_created_timestamp": 1797739977,
       "source": "shop"
     },
     "TheEdenGrove": {
@@ -22,6 +22,22 @@
     },
     "PrairielandDesign": {
       "max_created_timestamp": 1797628932,
+      "source": "shop"
+    },
+    "MadeByMarshallWW": {
+      "max_created_timestamp": 1796570880,
+      "source": "shop"
+    },
+    "GravesWoodDesign": {
+      "max_created_timestamp": 1797738730,
+      "source": "shop"
+    },
+    "LewisAndBuckCo": {
+      "max_created_timestamp": 1794452646,
+      "source": "shop"
+    },
+    "Oakywood": {
+      "max_created_timestamp": 1797664723,
       "source": "shop"
     }
   }
