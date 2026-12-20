@@ -1,0 +1,8 @@
+# Acknowledged historical findings. Each one is already remediated; listing a
+# fingerprint here stops only that exact commit/file/rule/line from failing
+# the scan. New leaks, including the same value elsewhere, still fail.
+#
+# KAN-99: the Etsy keystring committed in market-research/.env.example
+# (da53299). Replaced with placeholders, and the app's shared secret reset.
+da5329966c43f8bf3631ca372e3a86d8bde22ea4:market-research/.env.example:etsy-credential-assignment:2
+da5329966c43f8bf3631ca372e3a86d8bde22ea4:market-research/.env.example:etsy-api-key-pair:2
