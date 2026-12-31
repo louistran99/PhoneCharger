@@ -4,9 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-    # The daily fetch job commits bookmark updates; they change no code.
-    paths-ignore:
-      - market-research/state/**
 
 permissions:
   contents: read

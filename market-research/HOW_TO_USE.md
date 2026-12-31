@@ -148,9 +148,17 @@ Uses a mocked Etsy client (no live API calls).
 
 ### Incremental fetch in CI
 
-CI runs `--since last` against the committed bookmark file [`state/state.json`](state/state.json):
+CI runs `--since last` against `market-research/state/state.json` on the [`state`](https://github.com/louistran99/PhoneCharger/blob/state/market-research/state/state.json) branch. `main` stays pull-request-only, so the daily job never pushes bookmarks there.
 
-- After each run uploads its artifact, the job commits the updated `state.json` back to the branch it ran on, as `github-actions[bot]`. If the upload fails, the bookmarks are not committed, so the next run fetches those reviews again instead of skipping them. If no bookmark moved, nothing is committed. The job also commits after a partial failure, because bookmarks only advance for shops whose fetch completed.
+Create the branch once from current `main` before the first run of this workflow:
+
+```bash
+git fetch origin main
+git push origin origin/main:refs/heads/state
+```
+
+- The job checks out the triggering ref for code, then overwrites the runner's working copy of `state.json` with the file from `origin/state`. After a successful artifact upload, it commits the updated bookmarks to `state` as `github-actions[bot]`. If the upload fails, the bookmarks are not committed, so the next run fetches those reviews again instead of skipping them. If no bookmark moved, nothing is committed. The job also commits after a partial failure, because bookmarks only advance for shops whose fetch completed. A `workflow_dispatch` from a branch other than `main` can fetch and upload, but it does not update `state`.
+- The copy of [`state/state.json`](state/state.json) on `main` is only a seed. Live CI bookmarks are the ones on `state`.
 - Each bookmark records which endpoint produced it (`"source": "shop"` or `"listings"`). An empty shop-level response counts as "no new reviews" only when the source is `shop`. Otherwise, including old bookmarks with no source, the run still checks every listing, so shops whose reviews only appear per listing are never skipped.
 - Each run's artifact holds **only the reviews that run fetched**, not the full history. The first run with empty bookmarks, or any `since=all` run, is a full baseline. Artifacts expire after the repository's retention period (90 days by default), so download a baseline you want to keep.
 - To check that a run was incremental, open its log: every shop should show `since=last min_created=…`, and every `GET /shops/<id>/reviews` line should carry `min_created`.
