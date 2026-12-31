@@ -13,16 +13,18 @@ on:
           - all
         default: last
 
-# The job commits updated bookmarks back to the branch it ran on.
+# Code comes from the triggering ref. Bookmarks are read from and written to
+# the unprotected `state` branch so this job never pushes to main.
 permissions:
   contents: write
 
-# Runs must not overlap: each one reads and rewrites the committed state.json.
+# All runs share one bookmark file on the state branch.
 concurrency:
-  group: fetch-reviews-${{ github.ref }}
+  group: fetch-reviews-state
   cancel-in-progress: false
 
 env:
+  STATE_BRANCH: state
   STATE_FILE: market-research/state/state.json
 
 jobs:
@@ -30,6 +32,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Load bookmarks from state branch
+        run: |
+          set -euo pipefail
+          # Checkout only maps the triggering ref, so fetch state explicitly.
+          git fetch origin "+refs/heads/${STATE_BRANCH}:refs/remotes/origin/${STATE_BRANCH}"
+          if ! git cat-file -e "origin/${STATE_BRANCH}:${STATE_FILE}"; then
+            echo "Missing ${STATE_FILE} on origin/${STATE_BRANCH}."
+            exit 1
+          fi
+          mkdir -p "$(dirname "$STATE_FILE")"
+          git show "origin/${STATE_BRANCH}:${STATE_FILE}" > "$STATE_FILE"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -69,16 +83,30 @@ jobs:
       # Only after the upload succeeded. Bookmarks only advance for shops whose
       # fetch completed, so committing after a partial failure is safe. If this
       # step fails, the next run simply re-fetches the same reviews.
-      - name: Commit bookmarks
-        if: ${{ !cancelled() && steps.upload.outcome == 'success' }}
+      # Feature-branch dispatches may fetch and upload, but they must not move
+      # the shared watermark.
+      - name: Commit bookmarks to state branch
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' && github.ref == 'refs/heads/main' }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$STATE_FILE"
-          if git diff --cached --quiet; then
+
+          updated="$(mktemp)"
+          cp "$STATE_FILE" "$updated"
+
+          git fetch origin "+refs/heads/${STATE_BRANCH}:refs/remotes/origin/${STATE_BRANCH}"
+          worktree="$RUNNER_TEMP/bookmark-state"
+          git worktree add "$worktree" -B "$STATE_BRANCH" "origin/$STATE_BRANCH"
+          mkdir -p "$worktree/$(dirname "$STATE_FILE")"
+          cp "$updated" "$worktree/$STATE_FILE"
+
+          git -C "$worktree" add "$STATE_FILE"
+          if git -C "$worktree" diff --cached --quiet; then
             echo "Bookmarks unchanged; nothing to commit."
             exit 0
           fi
-          git commit -m "chore(state): update review bookmarks (run $GITHUB_RUN_ID)"
-          git pull --rebase origin "$GITHUB_REF_NAME"
-          git push origin "HEAD:$GITHUB_REF_NAME"
+          git -C "$worktree" commit -m "chore(state): update review bookmarks (run $GITHUB_RUN_ID)"
+          git -C "$worktree" fetch origin "+refs/heads/${STATE_BRANCH}:refs/remotes/origin/${STATE_BRANCH}"
+          git -C "$worktree" rebase "origin/$STATE_BRANCH"
+          git -C "$worktree" push origin "HEAD:$STATE_BRANCH"
